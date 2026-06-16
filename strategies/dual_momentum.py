@@ -1,4 +1,4 @@
-import time
+import asyncio
 import pandas as pd
 from typing import List
 from brokers.binance_broker import BinanceBroker
@@ -8,10 +8,11 @@ from core.logger import get_logger
 logger = get_logger("dual_momentum")
 
 class DualMomentumBot:
-    def __init__(self, risk_assets: List[str], safe_asset: str):
+    def __init__(self, risk_assets: List[str], safe_asset: str, bot_name: str = "long_term_bot"):
         self.broker = BinanceBroker()
         self.risk_assets = risk_assets  # e.g., ['BTC/USDT', 'ETH/USDT', 'SOL/USDT']
         self.safe_asset = safe_asset    # e.g., 'USDC/USDT' (or cash)
+        self.bot_name = bot_name
         self.lookback_days = config.LONG_TERM_LOOKBACK_DAYS
 
     def calculate_momentum(self, symbol: str) -> float:
@@ -30,7 +31,7 @@ class DualMomentumBot:
             logger.error(f"Failed to calculate momentum for {symbol}: {e}")
             return -999.0
 
-    def rebalance(self):
+    async def rebalance(self):
         """
         Monthly rebalancing logic.
         """
@@ -65,10 +66,15 @@ class DualMomentumBot:
             all_assets = self.risk_assets + [self.safe_asset]
             for asset in all_assets:
                 if asset != target_asset:
-                    self.broker.close_all_positions(asset)
+                    self.broker.close_all_positions(asset, bot_name=self.bot_name)
             
             # Short wait for orders to settle
-            time.sleep(2)
+            await asyncio.sleep(2)
+            
+            # If target asset is the safe asset, we just hold cash (USDT) and don't buy anything
+            if target_asset == self.safe_asset:
+                logger.info("Safe asset selected (USDT cash hold). Rebalance complete.")
+                return
             
             # 2. Check if we already hold the target asset
             current_qty = self.broker.get_position_qty(target_asset)
@@ -76,9 +82,7 @@ class DualMomentumBot:
                 logger.info(f"Already holding {target_asset}. Rebalance complete.")
                 return
                 
-            # 3. Get available USDT balance (using 95% to avoid margin errors)
-            balance = self.broker.exchange.fetch_balance()
-            free_usdt = float(balance.get('USDT', {}).get('free', 0.0))
+            free_usdt = self.broker.get_usdt_balance()
             invest_amount = free_usdt * 0.95
             
             if invest_amount < 10.0:  # Arbitrary min limit for futures
@@ -90,7 +94,7 @@ class DualMomentumBot:
             target_qty = invest_amount / current_price
             
             logger.info(f"REBALANCE ACTION: Switching capital to {target_asset}. Buying {target_qty} units.")
-            self.broker.place_market_order(target_asset, 'buy', target_qty)
+            self.broker.place_market_order(target_asset, 'buy', target_qty, bot_name=self.bot_name)
             
         except Exception as e:
             logger.error(f"Error during rebalance execution: {e}")
@@ -99,4 +103,4 @@ if __name__ == "__main__":
     assets = ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
     safe = "USDC/USDT"
     bot = DualMomentumBot(assets, safe)
-    bot.rebalance()
+    asyncio.run(bot.rebalance())

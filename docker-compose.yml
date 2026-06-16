@@ -6,8 +6,7 @@ services:
     env_file: .env
     environment:
       - TZ=Asia/Seoul
-    ports:
-      - "8000:8000"
+    network_mode: "host"
     volumes:
       - ./backend/database:/app/backend/database
       - ./logs:/app/logs

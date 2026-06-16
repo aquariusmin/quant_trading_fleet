@@ -31,3 +31,16 @@ def update_setting(key: str, update: SettingUpdate, db: Session = Depends(get_db
     setting.value = update.value
     db.commit()
     return {"status": "success"}
+
+
+@router.post("/discord/test")
+def send_discord_test():
+    """Send a test alert to the configured Discord webhook."""
+    from core.discord_notifier import notifier
+    ok = notifier.send_test()
+    if not ok:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not send test alert. Check that the webhook URL is set and valid.",
+        )
+    return {"status": "success"}

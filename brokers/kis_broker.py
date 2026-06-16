@@ -4,6 +4,8 @@ import pandas as pd
 import json
 import os
 import fcntl
+import datetime
+from backend.api.websocket_manager import manager
 from typing import Dict, Optional
 from config.settings import config
 from core.logger import get_logger
@@ -13,7 +15,18 @@ from backend.models import models
 logger = get_logger("kis_broker")
 
 class KISBroker:
+    _instance = None
+
+    def __new__(cls, *args, **kwargs):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+            cls._instance._initialized = False
+        return cls._instance
+
     def __init__(self):
+        if getattr(self, "_initialized", False):
+            return
+            
         self.mode = config.STOCK_MODE
         
         if self.mode == "mock":
@@ -28,10 +41,23 @@ class KISBroker:
         self.cano = config.KIS_CANO
         self.acnt_prdt_cd = config.KIS_ACNT_PRDT_CD
         
+        if self.mode == "mock":
+            if config.KIS_MOCK_APP_KEY:
+                self.app_key = config.KIS_MOCK_APP_KEY
+                logger.info("Using KIS_MOCK_APP_KEY for mock trading.")
+            if config.KIS_MOCK_APP_SECRET:
+                self.app_secret = config.KIS_MOCK_APP_SECRET
+            if config.KIS_MOCK_CANO:
+                self.cano = config.KIS_MOCK_CANO
+                logger.info(f"Using KIS_MOCK_CANO: {self.cano}")
+            if config.KIS_MOCK_ACNT_PRDT_CD:
+                self.acnt_prdt_cd = config.KIS_MOCK_ACNT_PRDT_CD
+        
         self.token_cache_file = "logs/kis_token.json"
         self.access_token = None
         self.token_expires_at = 0
         self._authenticate()
+        self._initialized = True
 
     def _authenticate(self):
         """
@@ -107,7 +133,7 @@ class KISBroker:
                 "fid_input_iscd": symbol
             }
         else:
-            url = f"{self.base_url}/uapi/overseas-stock/v1/quotations/price"
+            url = f"{self.base_url}/uapi/overseas-price/v1/quotations/price"
             headers = self._get_headers(tr_id="HHDFS70100100")
             params = {
                 "AUTH": "",
@@ -146,7 +172,7 @@ class KISBroker:
                 "fid_org_adj_prc": "0"
             }
         else:
-            url = f"{self.base_url}/uapi/overseas-stock/v1/quotations/dailyprice"
+            url = f"{self.base_url}/uapi/overseas-price/v1/quotations/dailyprice"
             headers = self._get_headers(tr_id="HHDFS76240000")
             params = {
                 "AUTH": "",
@@ -250,7 +276,7 @@ class KISBroker:
             logger.error(f"Error fetching position qty for {symbol}: {e}")
             return 0.0
 
-    def place_market_order(self, symbol: str, side: str, qty: int, is_overseas: bool = False, exchange: str = "NASD"):
+    def place_market_order(self, symbol: str, side: str, qty: int, is_overseas: bool = False, exchange: str = "NASD", bot_name: str = "kis_bot"):
         """
         Place a market order.
         """
@@ -294,7 +320,7 @@ class KISBroker:
                 price = self.get_ticker_price(symbol, is_overseas=is_overseas, exchange=exchange)
                 db = SessionLocal()
                 new_trade = models.TradeHistory(
-                    bot_name="kis_bot", 
+                    bot_name=bot_name, 
                     symbol=symbol,
                     side=side,
                     price=price,
@@ -304,7 +330,28 @@ class KISBroker:
                 )
                 db.add(new_trade)
                 db.commit()
+                trade_id = new_trade.id
+                trade_timestamp = new_trade.timestamp.isoformat() if new_trade.timestamp else datetime.datetime.utcnow().isoformat()
                 db.close()
+                
+                # Send WebSocket notification
+                try:
+                    manager.broadcast_sync({
+                        "type": "trade_executed",
+                        "trade": {
+                            "id": trade_id,
+                            "bot_name": bot_name,
+                            "symbol": symbol,
+                            "side": side,
+                            "price": price,
+                            "qty": float(qty),
+                            "total_amount": price * float(qty),
+                            "broker_type": "kis",
+                            "timestamp": trade_timestamp
+                        }
+                    })
+                except Exception as ws_e:
+                    logger.error(f"Failed to broadcast KIS trade: {ws_e}")
             except Exception as log_e:
                 logger.error(f"Failed to log trade to DB: {log_e}")
 

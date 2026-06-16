@@ -21,7 +21,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 # Add FastAPI specific dependencies
-RUN pip install --no-cache-dir fastapi uvicorn sqlalchemy pydantic-settings
+RUN pip install --no-cache-dir fastapi uvicorn sqlalchemy pydantic-settings websockets
 
 # Copy backend code
 COPY . .
