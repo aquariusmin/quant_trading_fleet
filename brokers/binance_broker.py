@@ -20,10 +20,14 @@ class BinanceBroker:
         return cls._instance
 
     def __init__(self):
-        if getattr(self, "_initialized", False):
+        # Re-read mode on every construction so a runtime mode switch (e.g. via
+        # the Settings UI) is picked up. Reuse the existing exchange only when
+        # the mode is unchanged, since apiKey/sandbox depend on it.
+        new_mode = config.CRYPTO_MODE
+        if getattr(self, "_initialized", False) and getattr(self, "mode", None) == new_mode:
             return
-            
-        self.mode = config.CRYPTO_MODE
+
+        self.mode = new_mode
         exchange_params = {
             'enableRateLimit': True,
             'options': {
@@ -118,8 +122,20 @@ class BinanceBroker:
         if self.mode == "paper":
             try:
                 price = self.get_ticker_price(symbol)
+                # Apply the same exchange precision/min-amount filters the live
+                # path enforces, so paper fills are realistic. Fall back to the
+                # raw amount if market metadata isn't available.
                 precision_amount = float(amount)
-                
+                try:
+                    precision_amount = float(self.exchange.amount_to_precision(symbol, amount))
+                    market = self.exchange.market(symbol)
+                    min_amount = market.get('limits', {}).get('amount', {}).get('min')
+                    if min_amount is not None and side == "buy" and precision_amount < min_amount:
+                        logger.warning(f"Paper Trading: amount {precision_amount} for {symbol} below minimum {min_amount}.")
+                        return None
+                except Exception as norm_e:
+                    logger.debug(f"Paper Trading: could not normalize amount for {symbol}: {norm_e}")
+
                 db = SessionLocal()
                 balance_key = "PAPER_USDT_BALANCE"
                 pos_key = f"PAPER_POSITION_{symbol.replace('/', '_')}"

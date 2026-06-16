@@ -53,6 +53,14 @@ class ConnectionManager:
         for dead_socket in disconnected_sockets:
             self.disconnect(dead_socket)
 
+    @staticmethod
+    def _log_task_exception(task: "asyncio.Task"):
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error(f"Broadcast task failed: {exc}")
+
     def broadcast_sync(self, data: dict):
         """
         Synchronous wrapper for broadcast to be used in non-async functions.
@@ -60,7 +68,10 @@ class ConnectionManager:
         try:
             loop = asyncio.get_event_loop()
             if loop.is_running():
-                loop.create_task(self.broadcast(data))
+                task = loop.create_task(self.broadcast(data))
+                # Without this, an exception raised inside broadcast() is only
+                # surfaced as an "unretrieved task exception" warning at GC time.
+                task.add_done_callback(self._log_task_exception)
             else:
                 loop.run_until_complete(self.broadcast(data))
         except Exception as e:

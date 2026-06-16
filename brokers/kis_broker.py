@@ -24,10 +24,14 @@ class KISBroker:
         return cls._instance
 
     def __init__(self):
-        if getattr(self, "_initialized", False):
+        # Re-read mode on every construction so a runtime mode switch (e.g. via
+        # the Settings UI) is picked up. Reuse existing auth only when the mode
+        # is unchanged, since base_url/credentials depend on it.
+        new_mode = config.STOCK_MODE
+        if getattr(self, "_initialized", False) and getattr(self, "mode", None) == new_mode:
             return
-            
-        self.mode = config.STOCK_MODE
+
+        self.mode = new_mode
         
         if self.mode == "mock":
             self.base_url = "https://openapivts.koreainvestment.com:29443"
