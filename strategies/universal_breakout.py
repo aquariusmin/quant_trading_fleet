@@ -136,11 +136,13 @@ class UniversalBreakoutBot:
     async def run_async(self):
         logger.info(f"Starting {self.broker_type.upper()} Breakout Bot ({self.bot_name}) for {self.symbols}...")
         
-        # Initial target calculations
+        # Initial target calculations. A failure here is usually a transient
+        # data-provider error (e.g. KIS mock 500s); don't kill the bot — the
+        # main loop recalculates each cycle and always sleeps between passes,
+        # so it self-heals once data is available again.
         if not self.calculate_target_prices():
-            logger.error(f"[{self.bot_name}] Failed to calculate target prices for {self.symbols}. Exiting to prevent infinite loop.")
-            return
-        
+            logger.warning(f"[{self.bot_name}] Initial target price calculation failed for {self.symbols}; will retry in the main loop.")
+
         while self.running:
             try:
                 now = datetime.datetime.now()

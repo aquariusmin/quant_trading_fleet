@@ -196,7 +196,14 @@ class KISBroker:
             
             records = data.get("output2" if not is_overseas else "output", [])
             df = pd.DataFrame(records)
-            
+
+            # The mock server occasionally returns an empty result set; return an
+            # empty frame so the caller's "len(df) < 2" guard skips it cleanly
+            # instead of raising KeyError('date') on the rename below.
+            if df.empty:
+                logger.warning(f"No OHLCV records returned for {symbol}.")
+                return df
+
             if not is_overseas:
                 df.rename(columns={
                     'stck_bsop_date': 'date',
